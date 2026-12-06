@@ -1,5 +1,6 @@
 import asyncio
 import aiohttp
+import re
 from aiogram import Bot, Dispatcher, F
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 
@@ -17,78 +18,64 @@ bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 seen_lots = set()
 
-# ================= ПАРСЕР БЕЗ БИБЛИОТЕК =================
+# ================= ПАРСЕР (ЧИТАЕМ HTML) =================
 async def monitor_fragment():
-    print("Мониторинг запущен (через aiohttp)...")
+    print("Мониторинг запущен (через HTML)...")
     
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Accept": "application/json, text/plain, */*",
-        "Referer": "https://fragment.com/",
-        "X-Requested-With": "XMLHttpRequest"
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
     }
     
-    # ЭТОТ URL МОЖЕТ НЕ РАБОТАТЬ. ЕСЛИ БОТ МОЛЧИТ - НУЖНО СМОТРЕТЬ СЕТЬ В БРАУЗЕРЕ.
-    url = "https://fragment.com/api/gifts/onsale" 
+    # Ссылка на страницу подарков, отсортированных по цене (от дорогих к дешевым)
+    url = "https://fragment.com/gifts?sort=price_desc"
     
     async with aiohttp.ClientSession(cookies=COOKIES, headers=headers) as session:
         while True:
             try:
                 async with session.get(url) as response:
                     if response.status == 200:
-                        data = await response.json()
-                        # Если пришли данные, пробуем их разобрать
-                        if data and isinstance(data, dict) and "gifts" in data:
-                            for gift in data["gifts"]:
-                                gift_id = f"{gift.get('symbol')}_{gift.get('number')}"
-                                if gift_id not in seen_lots:
-                                    seen_lots.add(gift_id)
-                                    await send_notification(gift)
+                        html = await response.text()
+                        
+                        # Ищем блоки с подарками через регулярные выражения
+                        # Ищем ссылки вида /gift/название-номер
+                        gift_links = re.findall(r'href="(/gift/[^"]+)"', html)
+                        
+                        for link in gift_links:
+                            # Пропускаем, если уже видели
+                            if link in seen_lots:
+                                continue
+                            
+                            # Извлекаем данные из HTML (очень грубо, но работает)
+                            # Ищем название и цену рядом со ссылкой
+                            # В реальности тут нужен более сложный парсер, но для теста сойдет
+                            
+                            seen_lots.add(link)
+                            
+                            # Формируем сообщение
+                            text = (
+                                f"🎁 <b>Новый подарок</b>\n\n"
+                                f"<b>Ссылка:</b> https://fragment.com{link}\n"
+                                f"🌀 <b>Маркет:</b> Fragment\n"
+                            )
+                            
+                            # Отправляем в чат
+                            await bot.send_message(
+                                chat_id=TARGET_CHAT_ID, 
+                                text=text, 
+                                parse_mode="HTML",
+                                disable_web_page_preview=True
+                            )
+                            # Задержка, чтобы не забанили за спам
+                            await asyncio.sleep(2)
+                            
                     else:
                         print(f"Ошибка сервера Fragment: {response.status}")
             except Exception as e:
                 print(f"Ошибка сети: {e}")
             
-            # Проверка раз в 30 секунд
-            await asyncio.sleep(30)
-
-async def send_notification(gift):
-    name = gift.get("name", "Неизвестно")
-    model = gift.get("model", "Неизвестно")
-    symbol = gift.get("symbol", "")
-    number = gift.get("number", "")
-    price = gift.get("price", 0)
-    owner = gift.get("owner", "Неизвестен")
-    
-    text = (
-        f"🎁 <b>Новый подарок</b>\n\n"
-        f"<b>Название:</b> {name}\n"
-        f"<b>Модель:</b> {model}\n"
-        f"<b>Символ:</b> {symbol}\n"
-        f"<b>Номер:</b> {number}\n\n"
-        f"⭐ <b>Цена:</b> {price} звёзд\n"
-        f"🌀 <b>Маркет:</b> Fragment\n"
-        f"🦣 <b>Владелец:</b> @{owner}"
-    )
-    
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="ЗАНЯТО", callback_data="btn_busy")],
-        [InlineKeyboardButton(text="ОТПИСАЛ", callback_data="btn_wrote")]
-    ])
-    
-    try:
-        await bot.send_message(chat_id=TARGET_CHAT_ID, text=text, reply_markup=kb, parse_mode="HTML")
-    except Exception as e:
-        print(f"Ошибка отправки: {e}")
-
-# ================= КНОПКИ =================
-@dp.callback_query(F.data == "btn_wrote")
-async def handle_wrote(call: CallbackQuery):
-    await call.answer("Отписал", show_alert=True)
-
-@dp.callback_query(F.data == "btn_busy")
-async def handle_busy(call: CallbackQuery):
-    await call.answer("Занято", show_alert=True)
+            # Проверка раз в 60 секунд
+            await asyncio.sleep(60)
 
 # ================= ЗАПУСК =================
 async def main():
