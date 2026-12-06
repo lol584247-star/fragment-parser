@@ -1,14 +1,13 @@
 import asyncio
-import aiohttp
 import os
-import json
-from datetime import datetime
 from aiogram import Bot, Dispatcher, F
-from aiogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
+from fragment_api_py import FragmentClient
+from fragment_api_py.types import SearchGiftsFilter
 
 # ================= НАСТРОЙКИ =================
 BOT_TOKEN = "9019252112:AAFOJtqYhU0IeV-cbsxUc6ysDndg1pFJQUQ"
-TARGET_CHAT_ID = "-1005859310235" 
+TARGET_CHAT_ID = "-1005859310235"
 
 # Куки, которые вы достали
 COOKIES = {
@@ -25,55 +24,57 @@ bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
 # ================= ЛОГИКА ПАРСЕРА =================
-async def fetch_fragment_gifts():
-    """Запрашивает список новых подарков с Fragment"""
-    # ЭТО ПРИМЕР. В реальности URL и параметры могут отличаться!
-    url = "https://fragment.com/api/gifts" 
+async def monitor_fragment():
+    """Бесконечный цикл проверки новых лотов через библиотеку"""
+    print("Мониторинг Fragment запущен...")
     
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Accept": "application/json, text/plain, */*",
-        "Referer": "https://fragment.com/",
-        "X-Requested-With": "XMLHttpRequest"
-    }
-    
-    async with aiohttp.ClientSession(cookies=COOKIES, headers=headers) as session:
-        try:
-            async with session.get(url) as response:
-                if response.status == 200:
-                    return await response.json()
-                else:
-                    print(f"Ошибка доступа к Fragment: {response.status}")
-                    return None
-        except Exception as e:
-            print(f"Ошибка сети: {e}")
-            return None
+    # Создаем клиент с вашими куками
+    # Внимание: для работы библиотеки может потребоваться seed-фраза кошелька,
+    # но для простого поиска подарков иногда достаточно только куки.
+    # Если библиотека потребует seed, код нужно будет дополнить.
+    async with FragmentClient(cookies=COOKIES) as client:
+        while True:
+            try:
+                # Ищем подарки в нужном ценовом диапазоне (от 1000 до 10000 звезд)
+                # Точный синтаксис фильтра может отличаться, смотрите документацию библиотеки
+                gifts = await client.search_gifts(
+                    filter=SearchGiftsFilter(
+                        min_price=1000,
+                        max_price=10000
+                    )
+                )
+                
+                for gift in gifts:
+                    # Создаем уникальный ID для подарка
+                    gift_id = f"{gift.symbol}_{gift.number}"
+                    
+                    if gift_id not in seen_lots:
+                        seen_lots.add(gift_id)
+                        await send_notification(gift)
+                        
+            except Exception as e:
+                print(f"Ошибка при поиске: {e}")
+                
+            # Задержка, чтобы не забанили (30 секунд)
+            await asyncio.sleep(30)
 
 def format_notification(gift):
     """Форматирует заявку по вашему шаблону"""
-    name = gift.get("name", "Неизвестно")
-    model = gift.get("model", "Неизвестно")
-    symbol = gift.get("symbol", "")
-    number = gift.get("number", "")
-    price = gift.get("price", 0)
-    owner = gift.get("owner", "Неизвестен")
-    
     text = (
         f"🎁 <b>Новый подарок</b>\n\n"
-        f"<b>Название:</b> {name}\n"
-        f"<b>Модель:</b> {model}\n"
-        f"<b>Символ:</b> {symbol}\n"
-        f"<b>Номер:</b> {number}\n\n"
-        f"⭐ <b>Цена:</b> {price} звёзд\n"
+        f"<b>Название:</b> {gift.name}\n"
+        f"<b>Модель:</b> {gift.model}\n"
+        f"<b>Символ:</b> {gift.symbol}\n"
+        f"<b>Номер:</b> {gift.number}\n\n"
+        f"⭐ <b>Цена:</b> {gift.price} звёзд\n"
         f"🌀 <b>Маркет:</b> Fragment\n"
-        f"🦣 <b>Владелец:</b> @{owner}"
+        f"🦣 <b>Владелец:</b> @{gift.owner}"
     )
     return text
 
 async def send_notification(gift):
     text = format_notification(gift)
     
-    # Кнопки "Занято" и "Отписал"
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="ЗАНЯТО", callback_data="btn_busy")],
         [InlineKeyboardButton(text="ОТПИСАЛ", callback_data="btn_wrote")]
@@ -84,34 +85,10 @@ async def send_notification(gift):
     except Exception as e:
         print(f"Ошибка отправки: {e}")
 
-async def monitor_fragment():
-    """Бесконечный цикл проверки новых лотов"""
-    print("Мониторинг Fragment запущен...")
-    
-    while True:
-        data = await fetch_fragment_gifts()
-        
-        if data and isinstance(data, list):
-            for gift in data:
-                # Создаем уникальный ID для подарка, чтобы не спамить
-                gift_id = f"{gift.get('symbol')}_{gift.get('number')}"
-                
-                if gift_id not in seen_lots:
-                    seen_lots.add(gift_id)
-                    
-                    # Фильтр по цене (пример: от 1000 до 10000)
-                    price = gift.get("price", 0)
-                    if 1000 <= price <= 10000:
-                        await send_notification(gift)
-                        
-        # Задержка, чтобы не забанили (30 секунд)
-        await asyncio.sleep(30)
-
 # ================= ОБРАБОТКА КНОПОК =================
 @dp.callback_query(F.data == "btn_wrote")
 async def handle_wrote(call: CallbackQuery):
     await call.answer("Вы нажали 'Отписал'. Информация передана.", show_alert=True)
-    # Можно добавить логику: удалить сообщение или поменять кнопки
 
 @dp.callback_query(F.data == "btn_busy")
 async def handle_busy(call: CallbackQuery):
@@ -119,9 +96,7 @@ async def handle_busy(call: CallbackQuery):
 
 # ================= ЗАПУСК =================
 async def main():
-    # Запускаем мониторинг в фоне
     asyncio.create_task(monitor_fragment())
-    # Держим бота живым
     print("Бот запущен...")
     await dp.start_polling(bot)
 
