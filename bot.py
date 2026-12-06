@@ -1,6 +1,7 @@
 import asyncio
 import aiohttp
 import re
+from bs4 import BeautifulSoup
 from aiogram import Bot, Dispatcher, F
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 
@@ -18,16 +19,32 @@ bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 seen_lots = set()
 
-# ================= ПАРСЕР (ЧИТАЕМ HTML) =================
+# ================= ПАРСЕР =================
+async def get_gift_details(session, link):
+    """Заходит на страницу подарка, чтобы достать владельца"""
+    url = f"https://fragment.com{link}"
+    try:
+        async with session.get(url) as response:
+            if response.status == 200:
+                html = await response.text()
+                soup = BeautifulSoup(html, 'html.parser')
+                
+                # Ищем username владельца (это примерный селектор, может отличаться)
+                owner_tag = soup.find('a', class_='tm-wallet') # Или другой класс, где хранится ссылка на юзера
+                if owner_tag:
+                    return owner_tag.text.strip()
+    except Exception as e:
+        print(f"Ошибка при получении владельца: {e}")
+    return "Неизвестен"
+
 async def monitor_fragment():
-    print("Мониторинг запущен (через HTML)...")
+    print("Мониторинг запущен...")
     
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
     }
     
-    # Ссылка на страницу подарков, отсортированных по цене (от дорогих к дешевым)
     url = "https://fragment.com/gifts?sort=price_desc"
     
     async with aiohttp.ClientSession(cookies=COOKIES, headers=headers) as session:
@@ -36,37 +53,53 @@ async def monitor_fragment():
                 async with session.get(url) as response:
                     if response.status == 200:
                         html = await response.text()
+                        soup = BeautifulSoup(html, 'html.parser')
                         
-                        # Ищем блоки с подарками через регулярные выражения
-                        # Ищем ссылки вида /gift/название-номер
-                        gift_links = re.findall(r'href="(/gift/[^"]+)"', html)
+                        gifts = soup.find_all('a', class_='tm-grid-item')
                         
-                        for link in gift_links:
-                            # Пропускаем, если уже видели
-                            if link in seen_lots:
+                        for gift in gifts:
+                            link = gift.get('href')
+                            if not link or link in seen_lots:
                                 continue
-                            
-                            # Извлекаем данные из HTML (очень грубо, но работает)
-                            # Ищем название и цену рядом со ссылкой
-                            # В реальности тут нужен более сложный парсер, но для теста сойдет
                             
                             seen_lots.add(link)
                             
-                            # Формируем сообщение
+                            name_tag = gift.find('span', class_='item-name')
+                            num_tag = gift.find('span', class_='item-num')
+                            price_tag = gift.find('div', class_='tm-grid-item-value')
+                            
+                            name = name_tag.text.strip() if name_tag else "Неизвестно"
+                            num = num_tag.text.strip() if num_tag else ""
+                            price = price_tag.text.strip() if price_tag else "Неизвестно"
+                            price = re.sub(r'[^0-9.,]', '', price)
+                            
+                            # Достаем владельца (отдельный запрос)
+                            owner = await get_gift_details(session, link)
+                            
                             text = (
                                 f"🎁 <b>Новый подарок</b>\n\n"
-                                f"<b>Ссылка:</b> https://fragment.com{link}\n"
+                                f"<b>Название:</b> {name}\n"
+                                f"<b>Модель:</b> (неизвестно)\n"
+                                f"<b>Символ:</b> (неизвестно)\n"
+                                f"<b>Номер:</b> {num}\n\n"
+                                f"⭐ <b>Цена:</b> {price} TON\n"
                                 f"🌀 <b>Маркет:</b> Fragment\n"
+                                f"🦣 <b>Владелец:</b> {owner}\n\n"
+                                f"<a href='https://fragment.com{link}'>Ссылка на лот</a>"
                             )
                             
-                            # Отправляем в чат
+                            kb = InlineKeyboardMarkup(inline_keyboard=[
+                                [InlineKeyboardButton(text="ЗАНЯТО", callback_data="btn_busy")],
+                                [InlineKeyboardButton(text="ОТПИСАЛ", callback_data="btn_wrote")]
+                            ])
+                            
                             await bot.send_message(
                                 chat_id=TARGET_CHAT_ID, 
                                 text=text, 
                                 parse_mode="HTML",
+                                reply_markup=kb,
                                 disable_web_page_preview=True
                             )
-                            # Задержка, чтобы не забанили за спам
                             await asyncio.sleep(2)
                             
                     else:
@@ -74,8 +107,16 @@ async def monitor_fragment():
             except Exception as e:
                 print(f"Ошибка сети: {e}")
             
-            # Проверка раз в 60 секунд
             await asyncio.sleep(60)
+
+# ================= КНОПКИ =================
+@dp.callback_query(F.data == "btn_wrote")
+async def handle_wrote(call: CallbackQuery):
+    await call.answer("Отписал", show_alert=True)
+
+@dp.callback_query(F.data == "btn_busy")
+async def handle_busy(call: CallbackQuery):
+    await call.answer("Занято", show_alert=True)
 
 # ================= ЗАПУСК =================
 async def main():
