@@ -1,4 +1,2 @@
 aiogram
-aiohttp
-beautifulsoup4
 telethon
