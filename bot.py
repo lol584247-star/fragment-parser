@@ -1,21 +1,21 @@
 import asyncio
-from telethon import TelegramClient, functions, types
+from telethon import TelegramClient, functions
+from telethon.sessions import StringSession
+from aiogram import Bot
 
 # ================= НАСТРОЙКИ =================
 API_ID = 35277224
 API_HASH = "1f417dfc5bb0c94fe55989d0be8ca6bd"
+
+# ВСТАВЛЕНА ВАША СТРОКА СЕССИИ
+SESSION_STRING = "1AZWarzYBu1wI-oaV1bt_LL094DOC85DGEuVyXRqhzIwqh4TuSR0i1FPwJF3PmhHgfyHc15_-w8AGYuanlqYu8FaQI-_t23NAG6WCNbGgTo0kLGCNUF63Rtcp-eZz5ZisKfmAaf9EH7ZRvwBULv-mL9Z1-Co-mHmNxPnGy0ZugomVGFEUZR1UdczRrwcELqq_rDbYvPwEa-ISZ1i0T0M_yN9Xnjgd0nAw4T904iRPOn9Z93cRXprG9S1I5yjwViK2mBckKKUk1A35Wk5geud3VgQ76R5RCIz2pqwQVxpXPCD-Y1G3561tqSlqtqn7F080VvcbuBz1XMa-JWrm-t9mRk57-FtPmE="
+
 BOT_TOKEN = "8906074513:AAEwuj6W7m7gSNESPFyWtIbRb6I7JG8fYs8"
 TARGET_CHAT_ID = -1005846670287
-SUPPORT_USERNAME = "skupmrkt"
-
-# ID подарка (например, Plush Pepe = 5983026557784758368)
 GIFT_ID = 5983026557784758368 
 
 # ================= КЛИЕНТЫ =================
-# Клиент для работы от имени аккаунта (парсинг)
-user_client = TelegramClient("user_session", API_ID, API_HASH)
-# Клиент для отправки сообщений в чат (бот)
-from aiogram import Bot
+user_client = TelegramClient(StringSession(SESSION_STRING), API_ID, API_HASH)
 bot = Bot(token=BOT_TOKEN)
 
 # ================= ПАРСЕР =================
@@ -25,29 +25,23 @@ async def monitor_market():
     async with user_client:
         while True:
             try:
-                # Запрашиваем подарки на перепродаже
                 result = await user_client(functions.payments.GetResaleStarGiftsRequest(
                     gift_id=GIFT_ID,
                     offset="",
                     limit=10,
                     sort_by_price=True,
                     stars_only=True,
-                    attributes_hash=0  # Обязательный параметр для первого запроса
+                    attributes_hash=0
                 ))
                 
                 for gift in result.gifts:
-                    # Получаем цену в звездах
                     price = 0
                     if hasattr(gift, 'resale_parameters') and gift.resale_parameters:
                         price = gift.resale_parameters.star_count
                     
-                    # Получаем имя владельца
                     owner_username = "Скрыт"
                     if hasattr(gift, 'owner_name') and gift.owner_name:
-                        if gift.owner_name.startswith("@"):
-                            owner_username = gift.owner_name
-                        else:
-                            owner_username = f"@{gift.owner_name}"
+                        owner_username = gift.owner_name if gift.owner_name.startswith("@") else f"@{gift.owner_name}"
                     
                     text = (
                         f"🎁 <b>Новый подарок в TG-маркете!</b>\n\n"
@@ -68,7 +62,7 @@ async def monitor_market():
 
 # ================= ЗАПУСК =================
 async def main():
-    await user_client.start()
+    await user_client.connect()
     print("Бот запущен...")
     await monitor_market()
 
