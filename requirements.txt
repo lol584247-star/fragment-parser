@@ -1,4 +1,4 @@
 aiogram
 aiohttp
 beautifulsoup4
-pyrogram
+pyrogram>=2.0.0
