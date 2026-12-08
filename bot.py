@@ -1,50 +1,67 @@
 import asyncio
 import os
-import httpx
-from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 from aiogram import Bot, Dispatcher, F
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.filters import CommandStart
-from aiogram.fsm.context import FSMContext
-from aiogram.fsm.state import State, StatesGroup
 
 load_dotenv()
 
 # ================= НАСТРОЙКИ =================
-PARSER_BOT_TOKEN = os.getenv("PARSER_BOT_TOKEN")  # Токен этого бота-парсера
+PARSER_BOT_TOKEN = os.getenv("PARSER_BOT_TOKEN")
 SELLER_BOT_TOKEN = os.getenv("SELLER_BOT_TOKEN", "9155033961:AAF0Ni8E--SjYtJZMevwCPC3RK83FVZOtb0")
-DEALS_CHAT_ID = int(os.getenv("DEALS_CHAT_ID", "-1005989735543"))
 
 if not PARSER_BOT_TOKEN:
-    raise ValueError("Добавь PARSER_BOT_TOKEN в переменные Railway!")
+    raise ValueError("Добавь PARSER_BOT_TOKEN в переменные!")
 
 parser_bot = Bot(token=PARSER_BOT_TOKEN)
 seller_bot = Bot(token=SELLER_BOT_TOKEN)
 dp = Dispatcher()
 
-# Временное хранилище заявок (в реальном проекте лучше БД)
+# Временное хранилище (в идеале БД)
 deals_db = {}
 
-class Form(StatesGroup):
-    waiting_accept = State()
-
-# ================= ПРОВЕРКА ЗАПУСКА НОВОГО БОТА =================
+# ================= ПРОВЕРКА БОТА-ПРОДАВЦА =================
 async def is_bot_started(user_id: int) -> bool:
     try:
-        # Пытаемся отправить статус "печатает" — если бот заблокирован, будет ошибка
         await seller_bot.send_chat_action(chat_id=user_id, action="typing")
         return True
     except Exception:
         return False
 
-# ================= ПАРСЕР ТГ-МАРКЕТА (ЗАГЛУШКА) =================
-# Тут будет логика получения заявок. Я сделал эмуляцию, чтобы ты видел, как это работает.
-async def fetch_new_deals():
-    # В реальности здесь будет httpx.get(...) и BeautifulSoup
+# ================= ЗАГЛУШКА ПАРСИНГА (замени на реальный парсинг) =================
+async def get_real_deals():
     return [
-        {"id": "deal_001", "title": "Продам аккаунт Telegram", "price": "500 RUB", "user": "@seller_ivan", "link": "https://t.me/seller_ivan"},
-        {"id": "deal_002", "title": "Куплю Stars", "price": "1000 RUB", "user": "@buyer_petr", "link": "https://t.me/buyer_petr"}
+        {
+            "id": "deal_101", 
+            "type": "NFT", 
+            "title": "Срочно куплю NFT из коллекции X", 
+            "price": "100", 
+            "currency": "TON", 
+            "desc": "Нужен конкретный токен. Оплата моментальная.", 
+            "contact": "@nft_buyer", 
+            "link": "https://t.me/nft_market/1"
+        },
+        {
+            "id": "deal_102", 
+            "type": "⭐ Звезды", 
+            "title": "Продам 5000 Stars", 
+            "price": "90", 
+            "currency": "USD", 
+            "desc": "Продаю звезды дешево, быстро. Без кидал.", 
+            "contact": "@stars_seller", 
+            "link": "https://t.me/stars_market/2"
+        },
+        {
+            "id": "deal_103", 
+            "type": "👤 Юзы", 
+            "title": "Куплю отлежавшиеся юзы", 
+            "price": "Договорная", 
+            "currency": "", 
+            "desc": "Нужны аккаунты с отлежкой от 6 месяцев.", 
+            "contact": "@uz_buyer", 
+            "link": "https://t.me/uz_market/3"
+        },
     ]
 
 # ================= КЛАВИАТУРЫ =================
@@ -58,34 +75,41 @@ def main_menu_kb():
 @dp.message(CommandStart())
 async def start(message: Message):
     await message.answer(
-        "👋 Привет! Это бот-парсер.\n"
-        "Нажми «Получить новые заявки», чтобы увидеть скрытые лоты.",
+        "👋 Привет! Это парсер-маркет.\n"
+        "Нажми «Получить новые заявки», чтобы увидеть лоты.",
         reply_markup=main_menu_kb()
     )
 
-# ================= ВЫДАЧА ЗАЯВОК =================
+# ================= ВЫДАЧА ЗАЯВОК В БОТЕ =================
 @dp.callback_query(F.data == "get_deals")
 async def show_deals(call: CallbackQuery):
-    deals = await fetch_new_deals()
+    deals = await get_real_deals()
     
     if not deals:
-        await call.message.answer("Новых заявок нет.")
+        await call.message.answer("Новых заявок пока нет.")
         return
 
     for d in deals:
         deals_db[d["id"]] = d
-        # ВАЖНО: Скрываем юз и ссылку!
-        text = (
-            f"📦 <b>Заявка: {d['title']}</b>\n"
-            f"💰 Цена: {d['price']}\n"
-            f"👤 Продавец: <i>Скрыт</i>\n"
-            f"🔗 Ссылка: <i>Скрыта</i>\n\n"
-            f"<b>Примите заявку, чтобы увидеть контакты.</b>"
+        
+        # Тот самый формат изначально (как на скриншоте)
+        deal_text = (
+            f"<b>Заявка [{d['type']}]:</b>\n\n"
+            f"Товар: {d['title']}\n"
+            f"Сумма: {d['price']} {d['currency']}\n"
+            f"Описание: {d['desc']}\n\n"
+            f"<b>Контакты для связи:</b>\n"
+            f"<tg-spoiler>👤 {d['contact']}</tg-spoiler>\n"  # Скрываем контакт спойлером
+            f"<tg-spoiler>🔗 {d['link']}</tg-spoiler>\n\n"
+            f"<i>Примите заявку, чтобы контакты стали видны и заявка закрепилась за вами!</i>"
         )
+        
         kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="✅ Принять заявку", callback_data=f"accept_{d['id']}")]
+            [InlineKeyboardButton(text="✅ Принять заявку", callback_data=f"accept_{d['id']}")],
+            [InlineKeyboardButton(text="📞 Поддержка", url=f"https://t.me/твой_саппорт")]
         ])
-        await call.message.answer(text, reply_markup=kb, parse_mode="HTML")
+        
+        await call.message.answer(deal_text, reply_markup=kb, parse_mode="HTML")
     
     await call.answer()
 
@@ -93,57 +117,51 @@ async def show_deals(call: CallbackQuery):
 @dp.callback_query(F.data.startswith("accept_"))
 async def accept_deal(call: CallbackQuery):
     user_id = call.from_user.id
-    deal_id = call.data.split("_")[1]
+    deal_id = call.data.split("_", 1)[1] 
     deal = deals_db.get(deal_id)
 
     if not deal:
-        await call.answer("Заявка не найдена.", show_alert=True)
+        await call.answer("❌ Заявка не найдена или уже принята другим пользователем.", show_alert=True)
         return
 
-    # 1. Проверяем, запущен ли бот продавца
+    # Проверка: запущен ли бот продавца (обязательное условие)
     if not await is_bot_started(user_id):
         await call.answer(
-            "⛔️ Вы не запустили бота продавца!\n"
-            "Перейдите по ссылке и нажмите Start, иначе заявка не примется:\n"
-            "https://t.me/ваш_новый_бот_username",
+            "⛔️ Вы не запустили бота для приема заявок!\n\n"
+            "Перейдите по ссылке и нажмите Start:\n"
+            "👉 https://t.me/ваш_новый_бот_username",
             show_alert=True
         )
         return
 
-    # 2. Меняем текст в сообщении на раскрытый
-    text = (
-        f"📦 <b>Заявка принята: {deal['title']}</b>\n"
-        f"💰 Цена: {deal['price']}\n"
-        f"👤 Продавец: {deal['user']}\n"
-        f"🔗 Ссылка: {deal['link']}\n\n"
-        f"<i>Заявка закреплена за вами.</i>"
+    # Меняем сообщение на "раскрытое" (убираем спойлеры)
+    success_text = (
+        f"<b>✅ Заявка [{deal['type']}] принята:</b>\n\n"
+        f"Товар: {deal['title']}\n"
+        f"Сумма: {deal['price']} {deal['currency']}\n"
+        f"Описание: {deal['desc']}\n\n"
+        f"<b>Контакты для связи:</b>\n"
+        f"👤 {deal['contact']}\n"
+        f"🔗 {deal['link']}\n\n"
+        f"<i>Заявка официально закреплена за вами. Пожалуйста, свяжитесь с клиентом.</i>"
     )
-    await call.message.edit_text(text, parse_mode="HTML")
-
-    # 3. Отправляем данные в ЧАТ заявок (через БОТА ПРОДАВЦА)
-    try:
-        await seller_bot.send_message(
-            chat_id=DEALS_CHAT_ID,
-            text=(
-                f"📥 <b>Новая раскрытая заявка!</b>\n\n"
-                f"ID: {deal['id']}\n"
-                f"Товар: {deal['title']}\n"
-                f"Цена: {deal['price']}\n"
-                f"Юзер: {deal['user']}\n"
-                f"Ссылка: {deal['link']}\n"
-                f"<b>Принял:</b> {call.from_user.first_name} ({user_id})"
-            ),
-            parse_mode="HTML"
-        )
-    except Exception as e:
-        print(f"Ошибка отправки в чат: {e}")
-        await call.message.answer("⚠️ Заявка принята, но не удалось отправить данные в чат. Проверьте права бота-продавца.")
-
-    await call.answer("Успешно принято!")
+    
+    # Меняем кнопки (убираем кнопку "Принять")
+    new_kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📞 Поддержка", url=f"https://t.me/твой_саппорт")]
+    ])
+    
+    await call.message.edit_text(success_text, reply_markup=new_kb, parse_mode="HTML")
+    
+    # Убираем заявку из базы (чтобы другие не могли её принять)
+    del deals_db[deal_id]
+    
+    # Уведомляем пользователя
+    await call.answer("✅ Заявка успешно принята! Контакты раскрыты.")
 
 # ================= ЗАПУСК =================
 async def main():
-    print("Бот-парсер запущен...")
+    print("Парсер запущен...")
     await dp.start_polling(parser_bot)
 
 if __name__ == "__main__":
