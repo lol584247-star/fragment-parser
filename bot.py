@@ -5,6 +5,7 @@ from dotenv import load_dotenv
 from aiogram import Bot, Dispatcher, F
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 from telethon import TelegramClient, events
+from telethon.sessions import StringSession
 
 load_dotenv()
 
@@ -16,10 +17,10 @@ DEALS_CHANNEL_ID = int(os.getenv("DEALS_CHANNEL_ID", "-1005905704466"))
 API_ID = int(os.getenv("TELEGRAM_API_ID", "0"))
 API_HASH = os.getenv("TELEGRAM_API_HASH", "")
 SOURCE_CHANNEL = os.getenv("SOURCE_CHANNEL", "@tg_market")
-PHONE_NUMBER = os.getenv("PHONE_NUMBER", "")
+TELEGRAM_SESSION = os.getenv("TELEGRAM_SESSION", "")
 
-if not PARSER_BOT_TOKEN or not API_ID or not API_HASH or not PHONE_NUMBER:
-    raise ValueError("Проверь переменные: PARSER_BOT_TOKEN, TELEGRAM_API_ID, TELEGRAM_API_HASH, PHONE_NUMBER")
+if not PARSER_BOT_TOKEN or not API_ID or not API_HASH or not TELEGRAM_SESSION:
+    raise ValueError("Проверь переменные: PARSER_BOT_TOKEN, TELEGRAM_API_ID, TELEGRAM_API_HASH, TELEGRAM_SESSION")
 
 parser_bot = Bot(token=PARSER_BOT_TOKEN)
 seller_bot = Bot(token=SELLER_BOT_TOKEN)
@@ -27,8 +28,8 @@ seller_dp = Dispatcher()
 
 deals_db = {}
 
-# Создаем клиент
-client = TelegramClient('parser_session', API_ID, API_HASH)
+# Создаем клиент с сохраненной сессией (не будет просить код)
+client = TelegramClient(StringSession(TELEGRAM_SESSION), API_ID, API_HASH)
 
 @client.on(events.NewMessage(chats=SOURCE_CHANNEL))
 async def handle_new_message(event):
@@ -127,11 +128,12 @@ async def already_taken(call: CallbackQuery):
 
 async def main():
     print("Запуск...")
-    
-    # Запускаем клиент с номером телефона
-    await client.start(phone=PHONE_NUMBER)
+    await client.connect() # Подключаемся с готовой сессией
+    if not await client.is_user_authorized():
+        print("ОШИБКА: Сессия недействительна. Сгенерируй новую TELEGRAM_SESSION.")
+        return
+        
     print("Telethon успешно авторизован и слушает канал.")
-    
     await seller_dp.start_polling(seller_bot)
 
 if __name__ == "__main__":
