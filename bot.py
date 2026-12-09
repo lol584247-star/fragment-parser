@@ -14,7 +14,7 @@ DEALS_CHANNEL_ID = int(os.getenv("DEALS_CHANNEL_ID", "-1005905704466"))
 
 API_ID = int(os.getenv("TELEGRAM_API_ID", "0"))
 API_HASH = os.getenv("TELEGRAM_API_HASH", "")
-SESSION = os.getenv("TELEGRAM_SESSION", "")
+SESSION_STRING = os.getenv("TELEGRAM_SESSION", "")
 
 parser_bot = Bot(token=PARSER_BOT_TOKEN)
 seller_bot = Bot(token=SELLER_BOT_TOKEN)
@@ -23,12 +23,20 @@ seller_dp = Dispatcher()
 deals_db = {}
 seen_ids = set()
 
+# Создаем временную папку для сессии (Railway позволяет писать в /tmp)
+os.makedirs("/tmp/sessions", exist_ok=True)
+session_file_path = "/tmp/sessions/parser_session.session"
+
+# Записываем строку сессии в файл (amrkt ждет файл)
+with open(session_file_path, "w") as f:
+    f.write(SESSION_STRING)
+
 async def parse_market():
-    # amrkt использует Pyrogram сессии.
+    # Передаем session_name (путь к файлу) вместо session_string
     async with MarketClient(
         api_id=API_ID, 
         api_hash=API_HASH, 
-        session_string=SESSION
+        session_name=session_file_path
     ) as client:
         try:
             feed = await client.get_feed()
