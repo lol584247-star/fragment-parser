@@ -23,28 +23,22 @@ seller_dp = Dispatcher()
 deals_db = {}
 seen_ids = set()
 
-# Создаем временную папку для сессии (Railway позволяет писать в /tmp)
-os.makedirs("/tmp/sessions", exist_ok=True)
-session_file_path = "/tmp/sessions/parser_session.session"
-
-# Записываем строку сессии в файл (amrkt ждет файл)
-with open(session_file_path, "w") as f:
+# Создаем временный файл для сессии (amrkt требует имя файла, а не строку)
+session_path = "/tmp/parser_session.session"
+with open(session_path, "w") as f:
     f.write(SESSION_STRING)
 
 async def parse_market():
-    # Передаем session_name (путь к файлу) вместо session_string
     async with MarketClient(
         api_id=API_ID, 
         api_hash=API_HASH, 
-        session_name=session_file_path
+        session_name=session_path # Передаем путь к файлу
     ) as client:
         try:
             feed = await client.get_feed()
-            
             for item in feed.items:
                 if item.type == "listing" and item.gift.id not in seen_ids:
                     seen_ids.add(item.gift.id)
-                    
                     gift = item.gift
                     deal = {
                         "id": str(gift.id),
@@ -55,7 +49,6 @@ async def parse_market():
                         "contact": f"@{gift.seller.username}" if gift.seller else "@unknown",
                         "nft_link": f"https://t.me/nft/{gift.id}"
                     }
-                    
                     await publish_deal(deal)
         except Exception as e:
             print(f"Ошибка API: {e}")
@@ -63,7 +56,6 @@ async def parse_market():
 async def publish_deal(deal):
     if deal["id"] in deals_db: return
     deals_db[deal["id"]] = deal
-
     text = (
         f"📦 <b>Поиск: {deal['search']}</b>\n\n"
         f"Название: {deal['gift_name']}\n\n"
@@ -72,11 +64,9 @@ async def publish_deal(deal):
         f"🦣 Мохнатый: <tg-spoiler>@{'*' * 10}</tg-spoiler>\n"
         f"🔗 NFT: <tg-spoiler>https://t.me/*******</tg-spoiler>"
     )
-    
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="✅ ОТПИСАЛ", callback_data=f"accept_{deal['id']}")]
     ])
-    
     try:
         await seller_bot.send_message(chat_id=DEALS_CHANNEL_ID, text=text, reply_markup=kb, parse_mode="HTML")
     except Exception as e:
@@ -87,18 +77,14 @@ async def accept_gift(call: CallbackQuery):
     user_id = call.from_user.id
     deal_id = call.data.split("_", 1)[1] 
     deal = deals_db.get(deal_id)
-
     if not deal or deal.get("taken"):
         await call.answer("❌ Подарок уже занят!", show_alert=True)
         return
-
     deal["taken"] = True
     try:
         red_kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="❌ ЗАНЯТО", callback_data="already_taken")]])
         await call.message.edit_reply_markup(reply_markup=red_kb)
-    except Exception:
-        pass
-
+    except Exception: pass
     text_ls = (
         f"🎁 <b>Новый подарок!</b>\n\n"
         f"📦 Поиск: {deal['search']}\n\n"
@@ -107,13 +93,11 @@ async def accept_gift(call: CallbackQuery):
         f"🌀 Маркет: {deal['market']}\n"
         f"🦣 Мохнатый: {deal['contact']}"
     )
-    
     clean_username = deal['contact'].replace('@', '')
     kb_ls = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🦣 Открыть мамонта", url=f"https://t.me/{clean_username}")],
         [InlineKeyboardButton(text="🎨 Открыть NFT", url=deal["nft_link"])]
     ])
-
     try:
         await call.bot.send_message(chat_id=user_id, text=text_ls, reply_markup=kb_ls, parse_mode="HTML")
         await call.answer("✅ Успешно!")
@@ -130,11 +114,7 @@ async def main():
         while True:
             await parse_market()
             await asyncio.sleep(5)
-            
-    await asyncio.gather(
-        loop(),
-        seller_dp.start_polling(seller_bot)
-    )
+    await asyncio.gather(loop(), seller_dp.start_polling(seller_bot))
 
 if __name__ == "__main__":
     asyncio.run(main())
