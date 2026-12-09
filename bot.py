@@ -50,32 +50,40 @@ async def parse_web_channel():
                 
                 if "Поиск:" not in text and "Название:" not in text: continue
                 
-                # Парсим данные
+                # --- ПАРСИНГ ДАННЫХ ИЗ ТЕКСТА ---
                 search_num = "#?"
                 gift_name = "Неизвестно"
                 price = "0"
-                nft_link = "https://t.me/nft_link"
                 contact = "@unknown"
+                nft_link = "" # В веб-версии ссылка на NFT скрыта за кнопкой, мы сделаем заглушку
                 
-                # 1. Номер поиска (#59)
+                # 1. Номер поиска
                 search_match = re.search(r"Поиск:\s*(#\d+)", text)
                 if search_match: search_num = search_match.group(1).strip()
                 
-                # 2. Название NFT
+                # 2. Название
                 name_match = re.search(r"Название:\s*([^\n]+)", text)
                 if name_match: gift_name = name_match.group(1).strip()
                 
-                # 3. Цена (ищем цифры после слова Цена)
+                # 3. Цена
                 price_match = re.search(r"Цена:\s*(\d+)", text)
                 if price_match: price = price_match.group(1).strip()
                 
-                # 4. Ссылка на NFT (ищем http или t.me)
-                link_match = re.search(r"(https?://\S+|t\.me/\S+)", text)
-                if link_match: nft_link = link_match.group(1).strip()
-                
-                # 5. Юзернейм (ищем @...)
-                contact_match = re.search(r"@([a-zA-Z0-9_]{4,32})", text)
-                if contact_match: contact = f"@{contact_match.group(1)}"
+                # 4. Юзер (Мохнатый)
+                contact_match = re.search(r"Мохнатый:\s*@([a-zA-Z0-9_]{4,32})", text)
+                if contact_match: 
+                    contact = f"@{contact_match.group(1)}"
+                else:
+                    # Если нет слова "Мохнатый", ищем просто @
+                    contact_match = re.search(r"@([a-zA-Z0-9_]{4,32})", text)
+                    if contact_match: contact = f"@{contact_match.group(1)}"
+
+                # 5. Ссылка на NFT (в маркете она часто скрыта за кнопкой, 
+                # поэтому мы генерируем ссылку на профиль маркета или ставим заглушку)
+                # Если в тексте есть http - берем его
+                link_match = re.search(r"(https?://\S+)", text)
+                if link_match: 
+                    nft_link = link_match.group(1).strip()
 
                 await publish_deal({
                     "id": f"deal_{msg_id}",
@@ -94,7 +102,7 @@ async def publish_deal(deal):
     if deal["id"] in deals_db: return
     deals_db[deal["id"]] = deal
 
-    # В КАНАЛ: Скрываем юзера и NFT, но цену оставляем открытой
+    # В КАНАЛ: скрываем всё, кроме поиска и названия
     text = (
         f"📦 <b>Поиск: {deal['search']}</b>\n\n"
         f"Название: {deal['gift_name']}\n\n"
@@ -133,7 +141,7 @@ async def accept_gift(call: CallbackQuery):
     except Exception:
         pass
 
-    # В ЛС: Показываем ВСЁ
+    # В ЛС: всё раскрыто
     text_ls = (
         f"🎁 <b>Новый подарок!</b>\n\n"
         f"📦 Поиск: {deal['search']}\n\n"
@@ -143,11 +151,14 @@ async def accept_gift(call: CallbackQuery):
         f"🦣 Мохнатый: {deal['contact']}"
     )
     
-    # Всегда добавляем кнопку "Открыть мамонта", даже если @unknown (она просто выдаст ошибку, если юз неверный)
     clean_username = deal['contact'].replace('@', '')
+    
+    # Формируем кнопки. Если ссылки на NFT нет, ведем на профиль маркета (или мамонта)
+    nft_url = deal['nft_link'] if deal['nft_link'] else "https://t.me/TGmarket"
+    
     kb_ls = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🦣 Открыть мамонта", url=f"https://t.me/{clean_username}")],
-        [InlineKeyboardButton(text="🎨 Открыть NFT", url=deal["nft_link"])]
+        [InlineKeyboardButton(text="🎨 Открыть NFT", url=nft_url)]
     ])
 
     try:
