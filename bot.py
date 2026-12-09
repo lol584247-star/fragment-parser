@@ -54,7 +54,7 @@ async def parse_web_channel():
                 search_num = "#?"
                 gift_name = "Неизвестно"
                 price = "0"
-                nft_link = ""
+                nft_link = "https://t.me/nft_link"
                 contact = "@unknown"
                 
                 # 1. Номер поиска (#59)
@@ -65,15 +65,15 @@ async def parse_web_channel():
                 name_match = re.search(r"Название:\s*([^\n]+)", text)
                 if name_match: gift_name = name_match.group(1).strip()
                 
-                # 3. Цена (только цифры)
+                # 3. Цена (ищем цифры после слова Цена)
                 price_match = re.search(r"Цена:\s*(\d+)", text)
                 if price_match: price = price_match.group(1).strip()
                 
-                # 4. Ссылка на NFT
+                # 4. Ссылка на NFT (ищем http или t.me)
                 link_match = re.search(r"(https?://\S+|t\.me/\S+)", text)
                 if link_match: nft_link = link_match.group(1).strip()
                 
-                # 5. Юзернейм (мамонт)
+                # 5. Юзернейм (ищем @...)
                 contact_match = re.search(r"@([a-zA-Z0-9_]{4,32})", text)
                 if contact_match: contact = f"@{contact_match.group(1)}"
 
@@ -84,7 +84,7 @@ async def parse_web_channel():
                     "price": price,
                     "market": "TG-маркет",
                     "contact": contact,
-                    "nft_link": nft_link if nft_link else "https://t.me/nft_link"
+                    "nft_link": nft_link
                 })
                 
     except Exception as e:
@@ -133,7 +133,7 @@ async def accept_gift(call: CallbackQuery):
     except Exception:
         pass
 
-    # В ЛС: Показываем ВСЁ, кроме ссылки (ее убрали из текста, оставили только в кнопке)
+    # В ЛС: Показываем ВСЁ
     text_ls = (
         f"🎁 <b>Новый подарок!</b>\n\n"
         f"📦 Поиск: {deal['search']}\n\n"
@@ -143,17 +143,12 @@ async def accept_gift(call: CallbackQuery):
         f"🦣 Мохнатый: {deal['contact']}"
     )
     
-    # Если юз неизвестен, не делаем кнопку на него
-    if deal['contact'] == "@unknown":
-        kb_ls = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="🎨 Открыть NFT", url=deal["nft_link"])]
-        ])
-    else:
-        clean_username = deal['contact'].replace('@', '')
-        kb_ls = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="🦣 Открыть мамонта", url=f"https://t.me/{clean_username}")],
-            [InlineKeyboardButton(text="🎨 Открыть NFT", url=deal["nft_link"])]
-        ])
+    # Всегда добавляем кнопку "Открыть мамонта", даже если @unknown (она просто выдаст ошибку, если юз неверный)
+    clean_username = deal['contact'].replace('@', '')
+    kb_ls = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🦣 Открыть мамонта", url=f"https://t.me/{clean_username}")],
+        [InlineKeyboardButton(text="🎨 Открыть NFT", url=deal["nft_link"])]
+    ])
 
     try:
         await call.bot.send_message(chat_id=user_id, text=text_ls, reply_markup=kb_ls, parse_mode="HTML")
