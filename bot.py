@@ -14,7 +14,6 @@ PARSER_BOT_TOKEN = os.getenv("PARSER_BOT_TOKEN")
 SELLER_BOT_TOKEN = os.getenv("SELLER_BOT_TOKEN", "9155033961:AAF0Ni8E--SjYtJZMevwCPC3RK83FVZOtb0")
 DEALS_CHANNEL_ID = int(os.getenv("DEALS_CHANNEL_ID", "-1005905704466"))
 
-# Ссылка на канал-источник (с /s/)
 SOURCE_URL = os.getenv("SOURCE_URL", "https://t.me/s/parsersweetynft")
 if "/s/" not in SOURCE_URL and "t.me/" in SOURCE_URL:
     SOURCE_URL = SOURCE_URL.replace("t.me/", "t.me/s/")
@@ -52,31 +51,36 @@ async def parse_web_channel():
                 if "Поиск:" not in text and "Название:" not in text: continue
                 
                 # Парсим данные
+                search_num = "#?"
                 gift_name = "Неизвестно"
                 price = "0"
                 nft_link = ""
                 contact = "@unknown"
                 
-                # 1. Название (берем до переноса строки)
+                # 1. Номер поиска (#59)
+                search_match = re.search(r"Поиск:\s*(#\d+)", text)
+                if search_match: search_num = search_match.group(1).strip()
+                
+                # 2. Название NFT
                 name_match = re.search(r"Название:\s*([^\n]+)", text)
                 if name_match: gift_name = name_match.group(1).strip()
                 
-                # 2. Цена (только цифры)
+                # 3. Цена (только цифры)
                 price_match = re.search(r"Цена:\s*(\d+)", text)
                 if price_match: price = price_match.group(1).strip()
                 
-                # 3. Ссылка на NFT (ищем http или t.me)
+                # 4. Ссылка на NFT
                 link_match = re.search(r"(https?://\S+|t\.me/\S+)", text)
                 if link_match: nft_link = link_match.group(1).strip()
                 
-                # 4. Юзернейм (ищем @...)
+                # 5. Юзернейм (мамонт)
                 contact_match = re.search(r"@([a-zA-Z0-9_]{4,32})", text)
                 if contact_match: contact = f"@{contact_match.group(1)}"
 
                 await publish_deal({
                     "id": f"deal_{msg_id}",
+                    "search": search_num,
                     "gift_name": gift_name,
-                    "search": "#?",
                     "price": price,
                     "market": "TG-маркет",
                     "contact": contact,
@@ -90,6 +94,7 @@ async def publish_deal(deal):
     if deal["id"] in deals_db: return
     deals_db[deal["id"]] = deal
 
+    # В КАНАЛ: Скрываем юзера и NFT, но цену оставляем открытой
     text = (
         f"📦 <b>Поиск: {deal['search']}</b>\n\n"
         f"Название: {deal['gift_name']}\n\n"
@@ -128,17 +133,17 @@ async def accept_gift(call: CallbackQuery):
     except Exception:
         pass
 
+    # В ЛС: Показываем ВСЁ, кроме ссылки (ее убрали из текста, оставили только в кнопке)
     text_ls = (
         f"🎁 <b>Новый подарок!</b>\n\n"
         f"📦 Поиск: {deal['search']}\n\n"
         f"Название: {deal['gift_name']}\n"
         f"⭐ Цена: {deal['price']} ⭐\n"
         f"🌀 Маркет: {deal['market']}\n"
-        f"🦣 Мохнатый: {deal['contact']}\n\n"
-        f"🔗 <b>Ссылка на NFT:</b>\n{deal['nft_link']}"
+        f"🦣 Мохнатый: {deal['contact']}"
     )
     
-    # Если юз неизвестен, не делаем кнопку
+    # Если юз неизвестен, не делаем кнопку на него
     if deal['contact'] == "@unknown":
         kb_ls = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🎨 Открыть NFT", url=deal["nft_link"])]
