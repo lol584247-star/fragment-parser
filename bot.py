@@ -28,7 +28,7 @@ seller_dp = Dispatcher()
 
 deals_db = {}
 
-# Создаем клиент с сохраненной сессией (не будет просить код)
+# Создаем клиент с сохраненной сессией
 client = TelegramClient(StringSession(TELEGRAM_SESSION), API_ID, API_HASH)
 
 @client.on(events.NewMessage(chats=SOURCE_CHANNEL))
@@ -130,7 +130,7 @@ async def main():
     print("Запуск...")
     await client.connect() # Подключаемся с готовой сессией
     if not await client.is_user_authorized():
-        print("ОШИБКА: Сессия недействительна. Сгенерируй новую TELEGRAM_SESSION.")
+        print("ОШИБКА: Сессия недействительна.")
         return
         
     print("Telethon успешно авторизован и слушает канал.")
