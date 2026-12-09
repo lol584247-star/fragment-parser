@@ -16,9 +16,10 @@ DEALS_CHANNEL_ID = int(os.getenv("DEALS_CHANNEL_ID", "-1005905704466"))
 API_ID = int(os.getenv("TELEGRAM_API_ID", "0"))
 API_HASH = os.getenv("TELEGRAM_API_HASH", "")
 SOURCE_CHANNEL = os.getenv("SOURCE_CHANNEL", "@tg_market")
+PHONE_NUMBER = os.getenv("PHONE_NUMBER", "")
 
-if not PARSER_BOT_TOKEN or not API_ID or not API_HASH:
-    raise ValueError("Проверь переменные: PARSER_BOT_TOKEN, TELEGRAM_API_ID, TELEGRAM_API_HASH")
+if not PARSER_BOT_TOKEN or not API_ID or not API_HASH or not PHONE_NUMBER:
+    raise ValueError("Проверь переменные: PARSER_BOT_TOKEN, TELEGRAM_API_ID, TELEGRAM_API_HASH, PHONE_NUMBER")
 
 parser_bot = Bot(token=PARSER_BOT_TOKEN)
 seller_bot = Bot(token=SELLER_BOT_TOKEN)
@@ -126,8 +127,11 @@ async def already_taken(call: CallbackQuery):
 
 async def main():
     print("Запуск...")
-    await client.start()
-    print("Telethon слушает канал.")
+    
+    # Запускаем клиент с номером телефона
+    await client.start(phone=PHONE_NUMBER)
+    print("Telethon успешно авторизован и слушает канал.")
+    
     await seller_dp.start_polling(seller_bot)
 
 if __name__ == "__main__":
