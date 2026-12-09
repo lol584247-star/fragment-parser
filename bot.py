@@ -25,34 +25,33 @@ last_message_id = 0
 # ================= ПАРСИНГ ВЕБ-ВЕРСИИ =================
 async def parse_web_channel():
     global last_message_id
-    async with httpx.AsyncClient() as client:
-        try:
-            response = await client.get(SOURCE_URL, timeout=10)
-            soup = BeautifulSoup(response.text, "html.parser")
+    try:
+        print("Проверяю канал...")
+        async with httpx.AsyncClient() as client:
+            response = await client.get(SOURCE_URL, timeout=15)
+            print(f"Ответ получен, статус: {response.status_code}")
             
+            soup = BeautifulSoup(response.text, "html.parser")
             messages = soup.find_all("div", class_="tgme_widget_message")
+            print(f"Найдено сообщений на странице: {len(messages)}")
             
             for msg in reversed(messages):
                 msg_id_str = msg.get("data-post")
-                if not msg_id_str:
-                    continue
+                if not msg_id_str: continue
                 try:
                     msg_id = int(msg_id_str.split("/")[-1])
-                except ValueError:
-                    continue
+                except ValueError: continue
 
-                if msg_id <= last_message_id:
-                    continue
-                
+                if msg_id <= last_message_id: continue
                 last_message_id = msg_id
                 
                 text_div = msg.find("div", class_="tgme_widget_message_text")
-                if not text_div:
-                    continue
+                if not text_div: continue
                 text = text_div.get_text()
                 
-                if "Поиск:" not in text and "Название:" not in text:
-                    continue
+                if "Поиск:" not in text and "Название:" not in text: continue
+                
+                print(f"Найдена заявка #{msg_id}!")
                 
                 gift_name = "Неизвестно"
                 price = "0"
@@ -74,9 +73,8 @@ async def parse_web_channel():
                     "contact": "@seller_username",
                     "nft_link": "https://t.me/nft_link"
                 })
-                
-        except Exception as e:
-            print(f"Ошибка парсинга: {e}")
+    except Exception as e:
+        print(f"ОШИБКА ПАРСИНГА: {e}")
 
 async def publish_deal(deal):
     if deal["id"] in deals_db: return
@@ -97,6 +95,7 @@ async def publish_deal(deal):
     
     try:
         await seller_bot.send_message(chat_id=DEALS_CHANNEL_ID, text=text, reply_markup=kb, parse_mode="HTML")
+        print("Заявка успешно опубликована!")
     except Exception as e:
         print(f"Ошибка публикации: {e}")
 
@@ -153,7 +152,7 @@ async def parse_loop():
         await asyncio.sleep(10)
 
 async def main():
-    print("Запуск парсера без Telethon...")
+    print("Запуск парсера без телеграммы...")
     await asyncio.gather(
         parse_loop(),
         seller_dp.start_polling(seller_bot)
