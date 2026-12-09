@@ -13,7 +13,11 @@ load_dotenv()
 PARSER_BOT_TOKEN = os.getenv("PARSER_BOT_TOKEN")
 SELLER_BOT_TOKEN = os.getenv("SELLER_BOT_TOKEN", "9155033961:AAF0Ni8E--SjYtJZMevwCPC3RK83FVZOtb0")
 DEALS_CHANNEL_ID = int(os.getenv("DEALS_CHANNEL_ID", "-1005905704466"))
+
+# Ссылка на канал (источник). Если там нет /s/, код добавит его.
 SOURCE_URL = os.getenv("SOURCE_URL", "https://t.me/s/parsersweetynft")
+if "/s/" not in SOURCE_URL and "t.me/" in SOURCE_URL:
+    SOURCE_URL = SOURCE_URL.replace("t.me/", "t.me/s/")
 
 parser_bot = Bot(token=PARSER_BOT_TOKEN)
 seller_bot = Bot(token=SELLER_BOT_TOKEN)
@@ -22,45 +26,58 @@ seller_dp = Dispatcher()
 deals_db = {}
 last_message_id = 0
 
-# ================= ПАРСИНГ ВЕБ-ВЕРСИИ =================
 async def parse_web_channel():
     global last_message_id
     try:
-        print("Проверяю канал...")
         async with httpx.AsyncClient() as client:
             response = await client.get(SOURCE_URL, timeout=15)
-            print(f"Ответ получен, статус: {response.status_code}")
-            
             soup = BeautifulSoup(response.text, "html.parser")
+            
             messages = soup.find_all("div", class_="tgme_widget_message")
-            print(f"Найдено сообщений на странице: {len(messages)}")
             
             for msg in reversed(messages):
+                # Пропускаем закрепленные или сервисные сообщения
+                if msg.get("data-post") is None:
+                    continue
+                    
                 msg_id_str = msg.get("data-post")
-                if not msg_id_str: continue
                 try:
                     msg_id = int(msg_id_str.split("/")[-1])
-                except ValueError: continue
+                except ValueError:
+                    continue
 
-                if msg_id <= last_message_id: continue
+                if msg_id <= last_message_id:
+                    continue
                 last_message_id = msg_id
                 
+                # Ищем текст сообщения
                 text_div = msg.find("div", class_="tgme_widget_message_text")
-                if not text_div: continue
+                if not text_div:
+                    continue
                 text = text_div.get_text()
                 
-                if "Поиск:" not in text and "Название:" not in text: continue
+                # Проверяем, что это заявка
+                if "Поиск:" not in text and "Название:" not in text:
+                    continue
                 
-                print(f"Найдена заявка #{msg_id}!")
-                
+                # Парсим данные
                 gift_name = "Неизвестно"
                 price = "0"
+                nft_link = ""
                 
                 name_match = re.search(r"Название:\s*(.+)", text)
                 if name_match: gift_name = name_match.group(1).strip()
                 
                 price_match = re.search(r"Цена:\s*(\d+)", text)
                 if price_match: price = price_match.group(1).strip()
+                
+                # Ищем ссылку
+                link_match = re.search(r"(https?://\S+)", text)
+                if link_match: nft_link = link_match.group(1).strip()
+                
+                # Ищем юзернейм
+                contact_match = re.search(r"@([a-zA-Z0-9_]+)", text)
+                contact = f"@{contact_match.group(1)}" if contact_match else "@unknown"
 
                 deal_id = f"deal_{msg_id}"
                 
@@ -70,11 +87,12 @@ async def parse_web_channel():
                     "search": "#?",
                     "price": price,
                     "market": "TG-маркет",
-                    "contact": "@seller_username",
-                    "nft_link": "https://t.me/nft_link"
+                    "contact": contact,
+                    "nft_link": nft_link if nft_link else "https://t.me/nft_link"
                 })
+                
     except Exception as e:
-        print(f"ОШИБКА ПАРСИНГА: {e}")
+        print(f"Ошибка парсинга: {e}")
 
 async def publish_deal(deal):
     if deal["id"] in deals_db: return
@@ -95,7 +113,7 @@ async def publish_deal(deal):
     
     try:
         await seller_bot.send_message(chat_id=DEALS_CHANNEL_ID, text=text, reply_markup=kb, parse_mode="HTML")
-        print("Заявка успешно опубликована!")
+        print(f"✅ Заявка {deal['id']} опубликована.")
     except Exception as e:
         print(f"Ошибка публикации: {e}")
 
@@ -145,14 +163,13 @@ async def accept_gift(call: CallbackQuery):
 async def already_taken(call: CallbackQuery):
     await call.answer("❌ Подарок уже занят!", show_alert=True)
 
-# ================= ЦИКЛ ПАРСИНГА =================
 async def parse_loop():
     while True:
         await parse_web_channel()
         await asyncio.sleep(10)
 
 async def main():
-    print("Запуск парсера без телеграммы...")
+    print("Запуск парсера...")
     await asyncio.gather(
         parse_loop(),
         seller_dp.start_polling(seller_bot)
