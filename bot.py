@@ -1,11 +1,12 @@
 import asyncio
 import os
-import httpx
-from bs4 import BeautifulSoup
+import re
 from dotenv import load_dotenv
 from aiogram import Bot, Dispatcher, F
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
-import re
+from telethon import TelegramClient, events
+from telethon.sessions import StringSession
+from telethon.tl.types import User
 
 load_dotenv()
 
@@ -14,81 +15,70 @@ PARSER_BOT_TOKEN = os.getenv("PARSER_BOT_TOKEN")
 SELLER_BOT_TOKEN = os.getenv("SELLER_BOT_TOKEN", "9155033961:AAF0Ni8E--SjYtJZMevwCPC3RK83FVZOtb0")
 DEALS_CHANNEL_ID = int(os.getenv("DEALS_CHANNEL_ID", "-1005905704466"))
 
-# Ссылка на канал-источник (обязательно с /s/)
-SOURCE_URL = os.getenv("SOURCE_URL", "https://t.me/s/parsersweetynft")
-if "/s/" not in SOURCE_URL and "t.me/" in SOURCE_URL:
-    SOURCE_URL = SOURCE_URL.replace("t.me/", "t.me/s/")
+API_ID = int(os.getenv("TELEGRAM_API_ID", "0"))
+API_HASH = os.getenv("TELEGRAM_API_HASH", "")
+TELEGRAM_SESSION = os.getenv("TELEGRAM_SESSION", "")
+SOURCE_CHANNEL = os.getenv("SOURCE_CHANNEL", "")
+
+if not PARSER_BOT_TOKEN or not TELEGRAM_SESSION or not SOURCE_CHANNEL:
+    raise ValueError("Проверь переменные!")
 
 parser_bot = Bot(token=PARSER_BOT_TOKEN)
 seller_bot = Bot(token=SELLER_BOT_TOKEN)
 seller_dp = Dispatcher()
 
 deals_db = {}
-last_message_id = 0
+client = TelegramClient(StringSession(TELEGRAM_SESSION), API_ID, API_HASH)
 
-# ================= ПАРСИНГ =================
-async def parse_web_channel():
-    global last_message_id
-    try:
-        async with httpx.AsyncClient() as client:
-            response = await client.get(SOURCE_URL, timeout=15)
-            soup = BeautifulSoup(response.text, "html.parser")
-            
-            messages = soup.find_all("div", class_="tgme_widget_message")
-            
-            for msg in reversed(messages):
-                msg_id_str = msg.get("data-post")
-                if not msg_id_str: continue
-                try: msg_id = int(msg_id_str.split("/")[-1])
-                except ValueError: continue
+@client.on(events.NewMessage(chats=SOURCE_CHANNEL))
+async def handle_new_message(event):
+    # 1. Отсекаем ботов и каналы (берем только людей)
+    sender = await event.get_sender()
+    if not isinstance(sender, User) or sender.bot:
+        return
 
-                if msg_id <= last_message_id: continue
-                last_message_id = msg_id
-                
-                text_div = msg.find("div", class_="tgme_widget_message_text")
-                if not text_div: continue
-                text = text_div.get_text()
-                
-                if "Поиск:" not in text and "Название:" not in text: continue
-                
-                # Парсим данные
-                gift_name = "Неизвестно"
-                price = "0"
-                nft_link = ""
-                contact = "@unknown"
-                
-                name_match = re.search(r"Название:\s*(.+)", text)
-                if name_match: gift_name = name_match.group(1).strip()
-                
-                price_match = re.search(r"Цена:\s*(\d+)", text)
-                if price_match: price = price_match.group(1).strip()
-                
-                # Ищем ссылку на NFT (все, что начинается с http или t.me)
-                link_match = re.search(r"(https?://\S+|t\.me/\S+)", text)
-                if link_match: nft_link = link_match.group(1).strip()
-                
-                # Ищем юзернейм (мамонта)
-                contact_match = re.search(r"@([a-zA-Z0-9_]{4,32})", text)
-                if contact_match: contact = f"@{contact_match.group(1)}"
+    text = event.message.text
+    if not text or ("Поиск:" not in text and "Название:" not in text):
+        return
 
-                await publish_deal({
-                    "id": f"deal_{msg_id}",
-                    "gift_name": gift_name,
-                    "search": "#?",
-                    "price": price,
-                    "market": "TG-маркет",
-                    "contact": contact,
-                    "nft_link": nft_link if nft_link else "https://t.me/nft_link"
-                })
-                
-    except Exception as e:
-        print(f"Ошибка парсинга: {e}")
+    deal_id = f"deal_{event.message.id}"
+    
+    # 2. Ищем название (до переноса строки)
+    name_match = re.search(r"Название:\s*([^\n]+)", text)
+    gift_name = name_match.group(1).strip() if name_match else "Неизвестно"
+
+    # 3. Ищем цену (только цифры)
+    price_match = re.search(r"Цена:\s*(\d+)", text)
+    price = price_match.group(1).strip() if price_match else "0"
+
+    # 4. Ищем ссылку на NFT (http или t.me)
+    nft_link = "https://t.me/nft_link"
+    link_match = re.search(r"(https?://\S+|t\.me/\S+)", text)
+    if link_match:
+        nft_link = link_match.group(1).strip()
+
+    # 5. Ищем юзернейм (мамонта) - берем только из текста, игнорируя шапку
+    contact = "@unknown"
+    contact_match = re.search(r"@([a-zA-Z0-9_]{4,32})", text)
+    if contact_match:
+        contact = f"@{contact_match.group(1)}"
+
+    deal = {
+        "id": deal_id,
+        "gift_name": gift_name,
+        "search": "#?",
+        "price": price,
+        "market": "TG-маркет",
+        "contact": contact, 
+        "nft_link": nft_link
+    }
+    
+    await publish_deal(deal)
 
 async def publish_deal(deal):
     if deal["id"] in deals_db: return
     deals_db[deal["id"]] = deal
 
-    # В канал: скрываем контакты
     text = (
         f"📦 <b>Поиск: {deal['search']}</b>\n\n"
         f"Название: {deal['gift_name']}\n\n"
@@ -107,7 +97,6 @@ async def publish_deal(deal):
     except Exception as e:
         print(f"Ошибка публикации: {e}")
 
-# ================= ОБРАБОТКА КНОПОК =================
 @seller_dp.callback_query(F.data.startswith("accept_"))
 async def accept_gift(call: CallbackQuery):
     user_id = call.from_user.id
@@ -127,7 +116,6 @@ async def accept_gift(call: CallbackQuery):
     except Exception:
         pass
 
-    # В ЛС: всё раскрыто
     text_ls = (
         f"🎁 <b>Новый подарок!</b>\n\n"
         f"📦 Поиск: {deal['search']}\n\n"
@@ -146,7 +134,7 @@ async def accept_gift(call: CallbackQuery):
 
     try:
         await call.bot.send_message(chat_id=user_id, text=text_ls, reply_markup=kb_ls, parse_mode="HTML")
-        await call.answer("✅ Успешно! Данные в ЛС.")
+        await call.answer("✅ Успешно!")
     except Exception:
         await call.answer("⚠️ Нажмите /start у бота-продавца!", show_alert=True)
 
@@ -154,17 +142,15 @@ async def accept_gift(call: CallbackQuery):
 async def already_taken(call: CallbackQuery):
     await call.answer("❌ Подарок уже занят!", show_alert=True)
 
-async def parse_loop():
-    while True:
-        await parse_web_channel()
-        await asyncio.sleep(10)
-
 async def main():
     print("Запуск...")
-    await asyncio.gather(
-        parse_loop(),
-        seller_dp.start_polling(seller_bot)
-    )
+    await client.connect()
+    if not await client.is_user_authorized():
+        print("ОШИБКА: Сессия недействительна.")
+        return
+        
+    print("Telethon слушает канал.")
+    await seller_dp.start_polling(seller_bot)
 
 if __name__ == "__main__":
     asyncio.run(main())
